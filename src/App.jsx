@@ -811,8 +811,10 @@ function CyberBackground() {
 function CustomCursor() {
   const cursor = useRef(null)
   const [hovering, setHovering] = useState(false)
+  const [isTouch] = useState(() => typeof window !== 'undefined' && window.matchMedia('(hover: none), (pointer: coarse)').matches)
 
   useEffect(() => {
+    if (isTouch) return
     const move = (e) => {
       if (cursor.current) {
         cursor.current.style.transform = `translate(${e.clientX}px, ${e.clientY}px)`
@@ -832,7 +834,9 @@ function CustomCursor() {
       window.removeEventListener('mousemove', move); window.removeEventListener('mousedown', down)
       window.removeEventListener('mouseup', up); window.removeEventListener('mouseover', over)
     }
-  }, [])
+  }, [isTouch])
+
+  if (isTouch) return null
 
   return (
     <>
