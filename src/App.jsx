@@ -193,14 +193,14 @@ const INIT = {
   "projects": [
     {
       "id": "p1",
-      "title": "🖥️ VM Vulnérable — Audit & Surveillance",
+      "title": "🛡️ VM Vulnérable - Audit & Surveillance",
       "desc": "Création d'une VM vulnérable, audit de sécurité complet et surveillance active des OS.",
       "tags": "Kali Linux · VirtualBox · Audit",
       "file": "audit-vm.pdf"
     },
     {
       "id": "p2",
-      "title": "🗄️ Base de Données Éducative (10 000+)",
+      "title": "🗄️ Base de Données éducative (10 000+)",
       "desc": "Conception et déploiement d'un logiciel de gestion éducative à grande échelle.",
       "tags": "SQL · Docker · Database",
       "file": "db-educative.pdf"
@@ -214,17 +214,24 @@ const INIT = {
     },
     {
       "id": "p4",
-      "title": "🏢 Réseau d'Entreprise Segmenté",
+      "title": "🌐 Réseau d'Entreprise Segmenté",
       "desc": "Conception, implémentation et audit d'un réseau d'entreprise entièrement segmenté.",
       "tags": "Stormshield · LAN/WAN · Pentest",
       "file": "reseau-segmente.pdf"
     },
     {
       "id": "p5",
-      "title": "🚴 Novabike — Audit & Remédiation",
+      "title": "🏍️ Novabike - Audit & Remédiation",
       "desc": "Audit de sécurité et remédiation basés sur le CIS Benchmark avec Wazuh, sur machines virtuelles VirtualBox.",
       "tags": "Wazuh · CIS Benchmark · VirtualBox",
       "file": "novabike-attack.pdf"
+    },
+    {
+      "id": "p6",
+      "title": "🏗️ BTP-Alerte - Veille d'appels d'offres BTP",
+      "desc": "Développé en Innovation Week (École 89 – Deep Tech) pour la FFB Île-de-France Est : collecte automatique d'appels d'offres, score /100 justifié, alertes délais courts, synthèse 2 min, dossier de réponse + export CCTP/DPGF, compagnon IA. Décision finale humaine.",
+      "tags": "React · Node.js · IA · Automation · BTP",
+      "video": "btp-alerte-demo.mp4"
     }
   ],
   "formations": [
@@ -612,15 +619,23 @@ function PwModal({ onLogin, onClose, error, form, setForm }) {
 }
 
 
-function FileManager({ onClose }) {
+function FileManager({ onClose, token, onPick }) {
   const [files, setFiles] = useState([])
   const [loading, setLoading] = useState(true)
+  const [uploading, setUploading] = useState(false)
+  const [error, setError] = useState('')
+  const inputRef = useRef(null)
 
   const load = async () => {
     try {
-      const r = await fetch(`${API_URL}/api/files`)
+      setLoading(true)
+      setError('')
+      const r = await fetch(`${API_URL}/api/files`, { headers: { 'Authorization': `Bearer ${token}` } })
       const d = await r.json()
+      if (!r.ok) throw new Error(d.error || 'Erreur chargement')
       setFiles(d.files || [])
+    } catch (e) {
+      setError(e.message || 'Erreur')
     } finally { setLoading(false) }
   }
 
@@ -628,46 +643,71 @@ function FileManager({ onClose }) {
 
   const del = async (name) => {
     if (!confirm(`Supprimer ${name} ?`)) return
-    await fetch(`${API_URL}/api/files/${name}`, { method: 'DELETE' })
+    const r = await fetch(`${API_URL}/api/files/${encodeURIComponent(name)}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` } })
+    if (!r.ok) { const d = await r.json().catch(()=>({})); setError(d.error || 'Suppression impossible') }
     load()
   }
 
   const upload = async (e) => {
-    const file = e.target.files[0]
+    const file = e.target.files?.[0]
     if (!file) return
-    const reader = new FileReader()
-    reader.onload = async (ev) => {
-      await fetch(`${API_URL}/api/upload`, {
+    setError('')
+    setUploading(true)
+    try {
+      const r = await fetch(`${API_URL}/api/upload?name=${encodeURIComponent(file.name)}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: file.name, data: ev.target.result })
+        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': file.type || 'application/octet-stream' },
+        body: file
       })
-      load()
+      const d = await r.json()
+      if (!r.ok) throw new Error(d.error || 'Upload échoué')
+      await load()
+      if (onPick) onPick(d.name || file.name)
+    } catch (err) {
+      setError(err.message || 'Upload échoué')
+    } finally {
+      setUploading(false)
+      if (inputRef.current) inputRef.current.value = ''
     }
-    reader.readAsDataURL(file)
   }
+
+  const fmt = (n) => n > 1024*1024 ? (n/1024/1024).toFixed(1)+' Mo' : Math.round(n/1024)+' Ko'
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: '#000000ee', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10000 }}>
-      <div style={{ background: '#0f0f0f', border: '1px solid #00ff88', borderRadius: '16px', padding: '30px', width: '450px', fontFamily: 'monospace' }}>
-        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '20px' }}>
-          <span style={{ color: '#00ff88', fontSize: '1.2rem' }}>📁 Gestion des fichiers</span>
+      <div style={{ background: '#0f0f0f', border: '1px solid #00ff88', borderRadius: '16px', padding: '30px', width: 'min(560px, 94vw)', fontFamily: 'monospace' }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: '16px', alignItems: 'center' }}>
+          <span style={{ color: '#00ff88', fontSize: '1.2rem' }}>📁 Fichiers du portfolio</span>
           <button onClick={onClose} style={{ background: 'none', border: 'none', color: '#555', cursor: 'pointer', fontSize: '1.2rem' }}>✕</button>
         </div>
-        <div style={{ marginBottom: '20px' }}>
-          <input type="file" onChange={upload} style={{ color: '#00ff88', fontSize: '0.8rem' }} />
+
+        <div style={{ display: 'flex', gap: '10px', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap' }}>
+          <input ref={inputRef} id="fm-file" type="file" accept="video/*,.pdf,.png,.jpg,.jpeg,.webp,.doc,.docx" onChange={upload} style={{ display: 'none' }} />
+          <label htmlFor="fm-file" style={{ padding: '10px 14px', background: uploading ? '#0a2a0a' : '#00ff88', color: uploading ? '#00ff88' : '#000', borderRadius: '8px', cursor: uploading ? 'wait' : 'pointer', fontWeight: 'bold', fontSize: '0.85rem' }}>
+            {uploading ? '⏳ Upload en cours...' : '＋ Ajouter un fichier'}
+          </label>
+          <span style={{ color: '#666', fontSize: '0.75rem' }}>Vidéo, PDF, image… (max 200 Mo)</span>
         </div>
-        <div style={{ maxHeight: '300px', overflowY: 'auto', marginBottom: '20px' }}>
-          {loading ? <div>Chargement...</div> : files.map(f => (
-            <div key={f} style={{ display: 'flex', justifyContent: 'space-between', padding: '10px', borderBottom: '1px solid #1a1a1a', alignItems: 'center' }}>
-              <span style={{ color: '#ccc', fontSize: '0.85rem' }}>{f}</span>
-              <button onClick={() => del(f)} style={{ color: '#ff4444', background: 'none', border: 'none', cursor: 'pointer' }}>Supprimer</button>
+        {error && <div style={{ color: '#ff6666', fontSize: '0.8rem', marginBottom: '10px' }}>⚠ {error}</div>}
+
+        <div style={{ maxHeight: '320px', overflowY: 'auto', marginBottom: '14px', border: '1px solid #1a1a1a', borderRadius: '8px' }}>
+          {loading ? <div style={{ color: '#777', padding: '16px' }}>Chargement...</div> : files.map(f => (
+            <div key={f.name} style={{ display: 'flex', justifyContent: 'space-between', padding: '10px 12px', borderBottom: '1px solid #1a1a1a', alignItems: 'center', gap: '10px' }}>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ color: '#ccc', fontSize: '0.85rem', wordBreak: 'break-all' }}>{f.name}</div>
+                <div style={{ color: '#555', fontSize: '0.72rem' }}>{fmt(f.size || 0)}</div>
+              </div>
+              <div style={{ display: 'flex', gap: '8px', flexShrink: 0, alignItems: 'center' }}>
+                {onPick && <button onClick={() => { onPick(f.name); onClose(); }} style={{ color: '#00ff88', background: 'none', border: '1px solid #00ff8844', borderRadius: '6px', cursor: 'pointer', padding: '4px 8px', fontSize: '0.72rem' }}>Choisir</button>}
+                <a href={`/docs/${encodeURIComponent(f.name)}`} target="_blank" rel="noreferrer" style={{ color: '#00aaff', fontSize: '0.72rem', textDecoration: 'none' }}>Ouvrir</a>
+                <button onClick={() => del(f.name)} style={{ color: '#ff4444', background: 'none', border: 'none', cursor: 'pointer', fontSize: '0.75rem' }}>Supprimer</button>
+              </div>
             </div>
           ))}
-          {!loading && files.length === 0 && <div style={{ color: '#444', textAlign: 'center' }}>Aucun fichier dans public/assets</div>}
+          {!loading && files.length === 0 && <div style={{ color: '#444', textAlign: 'center', padding: '18px' }}>Aucun fichier. Clique sur “＋ Ajouter un fichier”.</div>}
         </div>
-        <div style={{ color: '#777', fontSize: '0.75rem', textAlign: 'center' }}>
-          Déposez vos fichiers dans <code>public/assets</code> pour les utiliser.
+        <div style={{ color: '#777', fontSize: '0.74rem', lineHeight: 1.6 }}>
+          Les fichiers sont enregistrés dans <code style={{ color: '#00ff88' }}>public/docs/</code> et disponibles immédiatement sur <code style={{ color: '#00ff88' }}>/docs/nom-du-fichier</code>.
         </div>
       </div>
     </div>
@@ -914,6 +954,15 @@ export default function App() {
         const f1 = merged.formations.find(x => x.id === 'f1')
         if (f1 && f1.period === 'Sept 2025 – Juin 2026') f1.period = INIT.formations.find(x => x.id === 'f1').period
       }
+      if (Array.isArray(merged.projects)) {
+        const p6 = (INIT.projects || []).find(x => x.id === 'p6')
+        if (p6) {
+          const idx = merged.projects.findIndex(x => x && (x.id === 'p6' || String(x.title || '').toLowerCase().includes('btp-alerte')))
+          if (idx === -1) merged.projects = [...merged.projects, p6]
+          else merged.projects[idx] = { ...merged.projects[idx], ...p6 }
+        }
+      }
+
       const tools = String(merged.tools || '')
       const NEW_TOOLS = "Windows Server · Active Directory · Linux · Microsoft 365 · VMware · Wazuh · CrowdStrike Falcon · Wireshark · Nmap · TCP/IP · Python · PowerShell · JavaScript · TypeScript · React · Node.js"
       if (tools.includes('BurpSuite') || tools.includes('Stormshield') || tools.includes('Sqlmap') || tools.includes('Metasploit') || tools.includes('Packet Tracer')) merged.tools = NEW_TOOLS
@@ -928,6 +977,8 @@ export default function App() {
   const [isAdmin, setIsAdmin] = useState(false)
   const [showModal, setShowModal] = useState(false)
   const [showFileManager, setShowFileManager] = useState(false)
+  const [filePickerProjectId, setFilePickerProjectId] = useState(null)
+  const [videoModal, setVideoModal] = useState(null)
   const [saved, setSaved] = useState(false)
   const [attackLog, setAttackLog] = useState([])
   const [attackRunning, setAttackRunning] = useState(false)
@@ -1462,6 +1513,23 @@ const persistData = (next) => {
                               >
                                 📎 {p.file ? 'Lien OK' : 'Lier PDF'}
                               </button>
+
+                              <button 
+                                onClick={() => {
+                                  const v = window.prompt("Nom de la vidéo dans public/docs/ (ex: demo.mp4) :", p.video || "");
+                                  if (v !== null) up('projects', data.projects.map(x => x.id === p.id ? { ...x, video: v } : x))
+                                }}
+                                style={{ ...S.del, borderColor: '#ffaa0044', color: '#ffaa00' }}
+                              >
+                                🎬 {p.video ? 'Vidéo OK' : 'Lier vidéo'}
+                              </button>
+                              <button 
+                                onClick={() => { setFilePickerProjectId(p.id); setShowFileManager(true) }}
+                                style={{ ...S.del, borderColor: '#00ff8844', color: '#00ff88', fontWeight: 'bold' }}
+                                title="Déposer un fichier et l'associer automatiquement"
+                              >
+                                ＋ Déposer fichier
+                              </button>
                             </div>
                             <button onClick={() => up('projects', data.projects.filter(x => x.id !== p.id))} style={S.del}>✕</button>
                           </div>
@@ -1471,48 +1539,68 @@ const persistData = (next) => {
                         <ET val={p.desc} onSave={v => up('projects', data.projects.map(x => x.id === p.id ? { ...x, desc: v } : x))} edit={A}
                           style={{ color: '#777', fontSize: '0.88rem', lineHeight: '1.6', display: 'block', marginBottom: '14px' }} />
                         
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 'auto' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginTop: 'auto', gap: '10px', flexWrap: 'wrap' }}>
                           {A
                             ? <ET val={p.tags} onSave={v => up('projects', data.projects.map(x => x.id === p.id ? { ...x, tags: v } : x))} edit style={{ color: '#00aaff', fontSize: '0.82rem', display: 'block' }} />
                             : <div style={{ display: 'flex', gap: '7px', flexWrap: 'wrap' }}>
                                 {p.tags.split('·').map(t => <span key={t} style={{ background: '#0a1428', border: '1px solid #00aaff33', color: '#00aaff', padding: '3px 10px', borderRadius: '12px', fontSize: '0.74rem' }}>{t.trim()}</span>)}
                               </div>
                           }
-                          {!A && (p.file ? (
-                            <a 
-                              href={`/docs/${p.file}#toolbar=0`} 
-                              target="_blank" 
-                              rel="noopener noreferrer"
-                              onContextMenu={e => e.preventDefault()}
-                              style={{ 
-                                background: '#0a1a0a', border: '1px solid #00ff8844', color: '#00ff88', 
-                                padding: '4px 10px', borderRadius: '6px', fontSize: '0.7rem', 
-                                textDecoration: 'none', fontWeight: 'bold', whiteSpace: 'nowrap',
-                                transition: 'all 0.2s'
-                              }}
-                              onMouseEnter={e => { e.target.style.background = '#00ff88'; e.target.style.color = '#000' }}
-                              onMouseLeave={e => { e.target.style.background = '#0a1a0a'; e.target.style.color = '#00ff88' }}
-                            >
-                              📄 PDF
-                            </a>
-                          ) : (
-                            <div style={{
-                              padding: '4px 10px',
-                              borderRadius: '6px',
-                              fontSize: '0.65rem',
-                              fontWeight: 'bold',
-                              color: '#00aaff',
-                              border: '1px solid #00aaff44',
-                              background: 'rgba(0, 170, 255, 0.05)',
-                              boxShadow: '0 0 10px rgba(0, 170, 255, 0.2)',
-                              animation: 'holoFlicker 3s infinite ease-in-out',
-                              whiteSpace: 'nowrap',
-                              textTransform: 'uppercase',
-                              letterSpacing: '1px'
-                            }}>
-                              🛰️ À venir
+                          {!A && (
+                            <div style={{ display: 'flex', gap: '8px', alignItems: 'center', marginLeft: 'auto' }}>
+                              {p.video && (
+                                <button
+                                  type="button"
+                                  onClick={() => setVideoModal({ name: p.video, title: p.title })}
+                                  style={{
+                                    background: '#0a1420', border: '1px solid #00aaff55', color: '#7fd6ff',
+                                    padding: '4px 10px', borderRadius: '6px', fontSize: '0.7rem',
+                                    cursor: 'pointer', fontWeight: 'bold', whiteSpace: 'nowrap',
+                                    transition: 'all 0.2s'
+                                  }}
+                                  onMouseEnter={e => { e.target.style.background = '#00aaff'; e.target.style.color = '#000' }}
+                                  onMouseLeave={e => { e.target.style.background = '#0a1420'; e.target.style.color = '#7fd6ff' }}
+                                >
+                                  ▶ Vidéo
+                                </button>
+                              )}
+                              {p.file ? (
+                                <a 
+                                  href={`/docs/${p.file}#toolbar=0`} 
+                                  target="_blank" 
+                                  rel="noopener noreferrer"
+                                  onContextMenu={e => e.preventDefault()}
+                                  style={{ 
+                                    background: '#0a1a0a', border: '1px solid #00ff8844', color: '#00ff88', 
+                                    padding: '4px 10px', borderRadius: '6px', fontSize: '0.7rem', 
+                                    textDecoration: 'none', fontWeight: 'bold', whiteSpace: 'nowrap',
+                                    transition: 'all 0.2s'
+                                  }}
+                                  onMouseEnter={e => { e.target.style.background = '#00ff88'; e.target.style.color = '#000' }}
+                                  onMouseLeave={e => { e.target.style.background = '#0a1a0a'; e.target.style.color = '#00ff88' }}
+                                >
+                                  📄 PDF
+                                </a>
+                              ) : !p.video && (
+                                <div style={{
+                                  padding: '4px 10px',
+                                  borderRadius: '6px',
+                                  fontSize: '0.65rem',
+                                  fontWeight: 'bold',
+                                  color: '#00aaff',
+                                  border: '1px solid #00aaff44',
+                                  background: 'rgba(0, 170, 255, 0.05)',
+                                  boxShadow: '0 0 10px rgba(0, 170, 255, 0.2)',
+                                  animation: 'holoFlicker 3s infinite ease-in-out',
+                                  whiteSpace: 'nowrap',
+                                  textTransform: 'uppercase',
+                                  letterSpacing: '1px'
+                                }}>
+                                  ⏳ À venir
+                                </div>
+                              )}
                             </div>
-                          ))}
+                          )}
                         </div>
                       </div>
                     ))
@@ -1647,7 +1735,44 @@ const persistData = (next) => {
           </div>
         </div>
       )}
-      {showFileManager && <FileManager onClose={() => setShowFileManager(false)} />}
+      {videoModal && (
+        <div
+          onClick={() => setVideoModal(null)}
+          style={{ position: 'fixed', inset: 0, background: '#000000ee', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10002, padding: '16px' }}
+        >
+          <div
+            onClick={e => e.stopPropagation()}
+            style={{ background: '#0f0f0f', border: '1px solid #00aaff', borderRadius: '14px', padding: '16px', width: 'min(900px, 96vw)' }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '12px' }}>
+              <span style={{ color: '#7fd6ff', fontWeight: 'bold', fontSize: '0.95rem' }}>🎬 {videoModal.title || 'Démo'} — Vidéo</span>
+              <button
+                type="button"
+                onClick={() => setVideoModal(null)}
+                style={{ background: 'none', border: 'none', color: '#aaa', cursor: 'pointer', fontSize: '1.2rem' }}
+              >
+                ✕
+              </button>
+            </div>
+            <video
+              controls
+              autoPlay
+              playsInline
+              src={`/docs/${encodeURIComponent(videoModal.name)}`}
+              style={{ width: '100%', maxHeight: '75vh', background: '#000', borderRadius: '8px', display: 'block' }}
+            />
+          </div>
+        </div>
+      )}
+      {showFileManager && <FileManager onClose={() => { setShowFileManager(false); setFilePickerProjectId(null) }} token={token} onPick={filePickerProjectId ? (name) => {
+        const isVideo = /\.(mp4|webm|mov|mkv)$/i.test(name)
+        const nextProjects = data.projects.map(x => x.id === filePickerProjectId ? { ...x, [isVideo ? 'video' : 'file']: name } : x)
+        const newData = { ...data, projects: nextProjects }
+        setData(newData)
+        save(newData)
+        setFilePickerProjectId(null)
+        setShowFileManager(false)
+      } : null} />}
       {showDashboard && <AdminDashboard logs={liveLogs} onClose={() => setShowDashboard(false)} />}
 
       {A && (

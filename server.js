@@ -287,6 +287,81 @@ app.get('/api/logs', authenticate, (req, res) => {
     res.json({ all: liveLogs, alerts: securityAlerts });
 });
 
+// --- GESTION DES FICHIERS (PDF / VIDÉOS) ---
+const DOCS_DIRS = [
+    path.join(__dirname, 'public', 'docs'),
+    path.join(__dirname, 'dist', 'docs'),
+];
+const ensureDocsDirs = async () => {
+    for (const d of DOCS_DIRS) { try { await fs.mkdir(d, { recursive: true }); } catch {} }
+};
+const safeName = (name) => {
+    const base = path.basename(String(name || '')).replace(/[^a-zA-Z0-9._-]/g, '_');
+    if (!base || base === '.' || base === '..') return null;
+    return base;
+};
+
+app.get('/api/files', authenticate, async (req, res) => {
+    try {
+        await ensureDocsDirs();
+        const map = new Map();
+        for (const dir of DOCS_DIRS) {
+            try {
+                const entries = await fs.readdir(dir, { withFileTypes: true });
+                for (const e of entries) {
+                    if (!e.isFile()) continue;
+                    if (e.name === '.gitkeep') continue;
+                    const st = await fs.stat(path.join(dir, e.name));
+                    const prev = map.get(e.name);
+                    if (!prev || st.mtimeMs > prev.mtimeMs) map.set(e.name, { name: e.name, size: st.size, mtime: st.mtimeMs });
+                }
+            } catch {}
+        }
+        const files = [...map.values()].sort((a,b) => b.mtime - a.mtime);
+        res.json({ files });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+app.post('/api/upload', authenticate, express.raw({ type: '*/*', limit: '200mb' }), async (req, res) => {
+    try {
+        await ensureDocsDirs();
+        const name = safeName(req.headers['x-filename'] || req.query.name);
+        if (!name) return res.status(400).json({ error: 'Nom de fichier invalide' });
+        const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || []);
+        if (!buf.length) return res.status(400).json({ error: 'Fichier vide' });
+
+        for (const dir of DOCS_DIRS) {
+            try {
+                await fs.mkdir(dir, { recursive: true });
+                await fs.writeFile(path.join(dir, name), buf);
+            } catch (e) {
+                if (dir.includes(path.join('public', 'docs'))) throw e;
+            }
+        }
+
+        addLog({ type: 'ADMIN_ACTION', user: req.user.username, action: `UPLOADED_FILE:${name}`, ip: req.ip });
+        res.json({ success: true, name, size: buf.length, url: `/docs/${name}` });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
+app.delete('/api/files/:name', authenticate, async (req, res) => {
+    try {
+        const name = safeName(req.params.name);
+        if (!name) return res.status(400).json({ error: 'Nom de fichier invalide' });
+        for (const dir of DOCS_DIRS) {
+            try { await fs.unlink(path.join(dir, name)); } catch {}
+        }
+        addLog({ type: 'ADMIN_ACTION', user: req.user.username, action: `DELETED_FILE:${name}`, ip: req.ip });
+        res.json({ success: true });
+    } catch (error) {
+        res.status(500).json({ error: error.message });
+    }
+});
+
 // ROUTE CATCH-ALL POUR LE SPA (REACT)
 app.use((req, res) => {
     // On ne sert l'index que pour les requêtes GET qui ne sont pas des fichiers
