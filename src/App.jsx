@@ -1029,7 +1029,10 @@ export default function App() {
   const [showModal, setShowModal] = useState(false)
   const [showFileManager, setShowFileManager] = useState(false)
   const [filePickerProjectId, setFilePickerProjectId] = useState(null)
+  const [directUploadProjectId, setDirectUploadProjectId] = useState(null)
+  const [directUploadPct, setDirectUploadPct] = useState(null)
   const [videoModal, setVideoModal] = useState(null)
+  const directInputRef = useRef(null)
   const [saved, setSaved] = useState(false)
   const [attackLog, setAttackLog] = useState([])
   const [attackRunning, setAttackRunning] = useState(false)
@@ -1246,6 +1249,39 @@ export default function App() {
       }
       alert('Serveur injoignable - reessaie dans quelques secondes (le serveur Render se reveille).')
     }
+  }
+
+  // Upload direct depuis une carte projet : vers public/docs + liaison automatique + sauvegarde
+  const directUpload = (e) => {
+    const file = e.target.files?.[0]
+    if (directInputRef.current) directInputRef.current.value = ''
+    const pid = directUploadProjectId
+    if (!file || !pid) return
+    const safe = String(file.name).replace(/[^a-zA-Z0-9._-]/g, '_')
+    const isVideo = /\.(mp4|webm|mov|mkv|m4v|ogv)$/i.test(safe)
+    setDirectUploadPct(0)
+
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', `${API_URL}/api/upload?name=${encodeURIComponent(file.name)}`)
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
+    xhr.upload.onprogress = ev => { if (ev.lengthComputable) setDirectUploadPct(Math.round(ev.loaded / ev.total * 100)) }
+    const finish = () => { setDirectUploadPct(null); setDirectUploadProjectId(null) }
+    xhr.onload = () => {
+      let d = {}
+      try { d = JSON.parse(xhr.responseText) } catch { d = {} }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        const name = d.name || safe
+        const newData = { ...data, projects: data.projects.map(x => x.id === pid ? { ...x, [isVideo ? 'video' : 'file']: name } : x) }
+        setData(newData)
+        save(newData)
+      } else {
+        alert(d.error || 'Échec de l’envoi du fichier')
+      }
+      finish()
+    }
+    xhr.onerror = () => { alert('Erreur réseau pendant l’envoi'); finish() }
+    xhr.send(file)
   }
 
   const reset = () => {
@@ -1556,30 +1592,21 @@ const persistData = (next) => {
                             <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
                               <span {...listeners} style={{ color: '#00ff8844', cursor: 'grab', fontSize: '1.1rem', userSelect: 'none' }}>⠿</span>
                               <button 
-                                onClick={() => {
-                                  const f = window.prompt("Nom du fichier dans public/docs/ (ex: rapport.pdf) :", p.file || "");
-                                  if (f !== null) up('projects', data.projects.map(x => x.id === p.id ? { ...x, file: f } : x))
-                                }}
-                                style={{ ...S.del, borderColor: '#00aaff44', color: '#00aaff' }}
+                                type="button"
+                                disabled={directUploadPct !== null}
+                                onClick={() => { setDirectUploadProjectId(p.id); directInputRef.current?.click() }}
+                                style={{ ...S.del, borderColor: '#00ff8844', color: '#00ff88', fontWeight: 'bold', cursor: directUploadPct !== null ? 'wait' : 'pointer' }}
+                                title="Choisir une vidéo, un PDF ou une image : le fichier est envoyé dans public/docs et lié automatiquement au projet"
                               >
-                                📎 {p.file ? 'Lien OK' : 'Lier PDF'}
-                              </button>
-
-                              <button 
-                                onClick={() => {
-                                  const v = window.prompt("Nom de la vidéo dans public/docs/ (ex: demo.mp4) :", p.video || "");
-                                  if (v !== null) up('projects', data.projects.map(x => x.id === p.id ? { ...x, video: v } : x))
-                                }}
-                                style={{ ...S.del, borderColor: '#ffaa0044', color: '#ffaa00' }}
-                              >
-                                🎬 {p.video ? 'Vidéo OK' : 'Lier vidéo'}
+                                {directUploadProjectId === p.id && directUploadPct !== null ? `⏳ ${directUploadPct}%` : '⬆ Importer fichier'}
                               </button>
                               <button 
+                                type="button"
                                 onClick={() => { setFilePickerProjectId(p.id); setShowFileManager(true) }}
-                                style={{ ...S.del, borderColor: '#00ff8844', color: '#00ff88', fontWeight: 'bold' }}
-                                title="Déposer un fichier et l'associer automatiquement"
+                                style={{ ...S.del, borderColor: '#00aaff44', color: '#00aaff' }}
+                                title="Associer un fichier déjà présent sur le serveur"
                               >
-                                ＋ Déposer fichier
+                                📁 Fichiers
                               </button>
                             </div>
                             <button onClick={() => up('projects', data.projects.filter(x => x.id !== p.id))} style={S.del}>✕</button>
@@ -1815,8 +1842,9 @@ const persistData = (next) => {
           </div>
         </div>
       )}
+      <input ref={directInputRef} type="file" accept="video/*,.pdf,.png,.jpg,.jpeg,.webp,.doc,.docx" onChange={directUpload} style={{ display: 'none' }} />
       {showFileManager && <FileManager onClose={() => { setShowFileManager(false); setFilePickerProjectId(null) }} token={token} onPick={filePickerProjectId ? (name) => {
-        const isVideo = /\.(mp4|webm|mov|mkv)$/i.test(name)
+        const isVideo = /\.(mp4|webm|mov|mkv|m4v|ogv)$/i.test(name)
         const nextProjects = data.projects.map(x => x.id === filePickerProjectId ? { ...x, [isVideo ? 'video' : 'file']: name } : x)
         const newData = { ...data, projects: nextProjects }
         setData(newData)

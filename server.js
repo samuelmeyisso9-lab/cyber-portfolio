@@ -64,8 +64,8 @@ const cleanDocName = (name) => {
 app.get('/docs/:file', (req, res) => {
     const name = cleanDocName(req.params.file);
     if (!name) return res.status(404).send('Document non trouvé');
-    let filePath = path.join(__dirname, 'dist', 'docs', name);
-    if (!fsSync.existsSync(filePath)) filePath = path.join(__dirname, 'public', 'docs', name);
+    let filePath = path.join(__dirname, 'public', 'docs', name);
+    if (!fsSync.existsSync(filePath)) filePath = path.join(__dirname, 'dist', 'docs', name);
 
     // Headers de sécurité
     res.setHeader('Content-Disposition', 'inline');
@@ -338,7 +338,7 @@ app.post('/api/upload', authenticate, async (req, res) => {
     }
 
     try {
-        const dir = path.join(__dirname, 'dist', 'docs');
+        const dir = path.join(__dirname, 'public', 'docs');
         await fs.mkdir(dir, { recursive: true });
         const finalPath = path.join(dir, name);
         const tmpPath = finalPath + '.part-' + Date.now();
