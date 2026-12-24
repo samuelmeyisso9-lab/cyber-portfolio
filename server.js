@@ -249,7 +249,7 @@ app.post('/api/login', loginLimiter, async (req, res) => {
             username, 
             role: 'ADMIN',
             fingerprint: req.headers['user-agent'] 
-        }, JWT_SECRET, { expiresIn: '1h' });
+        }, JWT_SECRET, { expiresIn: '30d' });
         
         addLog({ type: 'AUTH', user: username, action: 'LOGIN_SUCCESS', ip: req.ip });
         return res.json({ token });

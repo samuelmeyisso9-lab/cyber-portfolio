@@ -619,7 +619,7 @@ function PwModal({ onLogin, onClose, error, form, setForm }) {
 }
 
 
-function FileManager({ onClose, token, onPick }) {
+function FileManager({ onClose, token, onPick, onAuthError }) {
   const [files, setFiles] = useState([])
   const [loading, setLoading] = useState(true)
   const [uploading, setUploading] = useState(false)
@@ -635,6 +635,7 @@ function FileManager({ onClose, token, onPick }) {
       setError('')
       const r = await fetch(`${API_URL}/api/files`, { headers: { 'Authorization': `Bearer ${token}` } })
       const d = await r.json()
+      if (r.status === 401 || r.status === 403) { onAuthError?.('Session expirée'); return }
       if (!r.ok) throw new Error(d.error || 'Erreur chargement')
       setFiles(d.files || [])
     } catch (e) {
@@ -647,6 +648,7 @@ function FileManager({ onClose, token, onPick }) {
   const del = async (name) => {
     if (!confirm(`Supprimer ${name} ?`)) return
     const r = await fetch(`${API_URL}/api/files/${encodeURIComponent(name)}`, { method: 'DELETE', headers: { 'Authorization': `Bearer ${token}` } })
+    if (r.status === 401 || r.status === 403) return onAuthError?.('Session expirée')
     if (!r.ok) { const d = await r.json().catch(()=>({})); setError(d.error || 'Suppression impossible') }
     load()
   }
@@ -689,7 +691,9 @@ function FileManager({ onClose, token, onPick }) {
     xhr.onload = async () => {
       let d = {}
       try { d = JSON.parse(xhr.responseText) } catch { d = {} }
-      if (xhr.status >= 200 && xhr.status < 300) {
+      if (xhr.status === 401 || xhr.status === 403) {
+        onAuthError?.('Session expirée')
+      } else if (xhr.status >= 200 && xhr.status < 300) {
         await load()
         if (onPick) onPick(d.name || safe)
         onClose()
@@ -1216,6 +1220,14 @@ export default function App() {
     if (clickCount.current >= 5) { clickCount.current = 0; setShowModal(true) }
   }
 
+  const sessionExpired = (message) => {
+    localStorage.removeItem('admin_token')
+    setToken(null)
+    setIsAdmin(false)
+    setLoginError((message || 'Session expirée') + ' — reconnecte-toi')
+    setShowModal(true)
+  }
+
   const save = async (content, attempt = 0) => {
     const payload = content || data
     try {
@@ -1234,11 +1246,7 @@ export default function App() {
         setTimeout(() => setSaved(false), 3000)
         localStorage.setItem(KEY, JSON.stringify(payload))
       } else if (r.status === 401 || r.status === 403) {
-        localStorage.removeItem('admin_token')
-        setToken(null)
-        setIsAdmin(false)
-        setLoginError((d.error || 'Session expirée') + ' — reconnectez-vous')
-        setShowModal(true)
+        sessionExpired(d.error === 'Interdit' ? 'Session expirée' : d.error)
       } else {
         alert(d.error || 'Erreur de sauvegarde')
       }
@@ -1270,7 +1278,9 @@ export default function App() {
     xhr.onload = () => {
       let d = {}
       try { d = JSON.parse(xhr.responseText) } catch { d = {} }
-      if (xhr.status >= 200 && xhr.status < 300) {
+      if (xhr.status === 401 || xhr.status === 403) {
+        sessionExpired('Session expirée')
+      } else if (xhr.status >= 200 && xhr.status < 300) {
         const name = d.name || safe
         const newData = { ...data, projects: data.projects.map(x => x.id === pid ? { ...x, [isVideo ? 'video' : 'file']: name } : x) }
         setData(newData)
@@ -1843,7 +1853,7 @@ const persistData = (next) => {
         </div>
       )}
       <input ref={directInputRef} type="file" accept="video/*,.pdf,.png,.jpg,.jpeg,.webp,.doc,.docx" onChange={directUpload} style={{ display: 'none' }} />
-      {showFileManager && <FileManager onClose={() => { setShowFileManager(false); setFilePickerProjectId(null) }} token={token} onPick={filePickerProjectId ? (name) => {
+      {showFileManager && <FileManager onClose={() => { setShowFileManager(false); setFilePickerProjectId(null) }} token={token} onAuthError={sessionExpired} onPick={filePickerProjectId ? (name) => {
         const isVideo = /\.(mp4|webm|mov|mkv|m4v|ogv)$/i.test(name)
         const nextProjects = data.projects.map(x => x.id === filePickerProjectId ? { ...x, [isVideo ? 'video' : 'file']: name } : x)
         const newData = { ...data, projects: nextProjects }
