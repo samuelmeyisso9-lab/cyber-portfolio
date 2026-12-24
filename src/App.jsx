@@ -231,7 +231,7 @@ const INIT = {
       "title": "🏗️ BTP-Alerte - Veille d'appels d'offres BTP",
       "desc": "Développé en Innovation Week (École 89 – Deep Tech) pour la FFB Île-de-France Est : collecte automatique d'appels d'offres, score /100 justifié, alertes délais courts, synthèse 2 min, dossier de réponse + export CCTP/DPGF, compagnon IA. Décision finale humaine.",
       "tags": "React · Node.js · IA · Automation · BTP",
-      "video": "btp-alerte-demo.mp4"
+      "video": "Btp_alert_project.mp4"
     }
   ],
   "formations": [
