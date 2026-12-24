@@ -1,5 +1,6 @@
 import express from 'express';
 import fs from 'fs/promises';
+import fsSync from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import cors from 'cors';
@@ -55,16 +56,23 @@ app.use((req, res, next) => {
     next();
 });
 
-// Protection spécifique pour les PDF
+// Protection spécifique pour les PDF / vidéos (streaming + Range Requests)
+const cleanDocName = (name) => {
+    const base = path.basename(String(name || '')).replace(/[^a-zA-Z0-9._-]/g, '_');
+    return (!base || base === '.' || base === '..') ? null : base;
+};
 app.get('/docs/:file', (req, res) => {
-    const filePath = path.join(__dirname, 'dist', 'docs', req.params.file);
-    
+    const name = cleanDocName(req.params.file);
+    if (!name) return res.status(404).send('Document non trouvé');
+    let filePath = path.join(__dirname, 'dist', 'docs', name);
+    if (!fsSync.existsSync(filePath)) filePath = path.join(__dirname, 'public', 'docs', name);
+
     // Headers de sécurité
     res.setHeader('Content-Disposition', 'inline');
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    // Cache long pour un chargement instantané des PDF déjà préchargés
+    // Cache long pour un chargement instantané des fichiers déjà préchargés
     res.setHeader('Cache-Control', 'public, max-age=86400');
-    
+
     // Envoi direct pour supporter le streaming (Range Requests)
     res.sendFile(filePath, (err) => {
         if (err) {
@@ -295,11 +303,7 @@ const DOCS_DIRS = [
 const ensureDocsDirs = async () => {
     for (const d of DOCS_DIRS) { try { await fs.mkdir(d, { recursive: true }); } catch {} }
 };
-const safeName = (name) => {
-    const base = path.basename(String(name || '')).replace(/[^a-zA-Z0-9._-]/g, '_');
-    if (!base || base === '.' || base === '..') return null;
-    return base;
-};
+const safeName = cleanDocName;
 
 app.get('/api/files', authenticate, async (req, res) => {
     try {
@@ -324,27 +328,57 @@ app.get('/api/files', authenticate, async (req, res) => {
     }
 });
 
-app.post('/api/upload', authenticate, express.raw({ type: '*/*', limit: '200mb' }), async (req, res) => {
+// Upload streamé directement sur le disque (zéro buffering en RAM, une seule écriture)
+const MAX_UPLOAD = 200 * 1024 * 1024;
+app.post('/api/upload', authenticate, async (req, res) => {
+    const name = safeName(req.headers['x-filename'] || req.query.name);
+    if (!name) return res.status(400).json({ error: 'Nom de fichier invalide' });
+    if (Number(req.headers['content-length'] || 0) > MAX_UPLOAD) {
+        return res.status(413).json({ error: 'Fichier trop volumineux (max 200 Mo)' });
+    }
+
     try {
-        await ensureDocsDirs();
-        const name = safeName(req.headers['x-filename'] || req.query.name);
-        if (!name) return res.status(400).json({ error: 'Nom de fichier invalide' });
-        const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.from(req.body || []);
-        if (!buf.length) return res.status(400).json({ error: 'Fichier vide' });
+        const dir = path.join(__dirname, 'dist', 'docs');
+        await fs.mkdir(dir, { recursive: true });
+        const finalPath = path.join(dir, name);
+        const tmpPath = finalPath + '.part-' + Date.now();
+        const out = fsSync.createWriteStream(tmpPath);
+        let size = 0;
+        let aborted = false;
 
-        for (const dir of DOCS_DIRS) {
+        const abort = async (status, message) => {
+            if (aborted) return;
+            aborted = true;
+            req.unpipe(out);
+            out.destroy();
+            try { await fs.unlink(tmpPath); } catch {}
+            if (!res.headersSent) res.status(status).json({ error: message });
+        };
+
+        req.on('data', chunk => {
+            size += chunk.length;
+            if (size > MAX_UPLOAD) abort(413, 'Fichier trop volumineux (max 200 Mo)');
+        });
+        req.on('aborted', () => abort(499, 'Upload interrompu'));
+        out.on('error', e => abort(500, e.message));
+        out.on('finish', async () => {
+            if (aborted) return;
             try {
-                await fs.mkdir(dir, { recursive: true });
-                await fs.writeFile(path.join(dir, name), buf);
-            } catch (e) {
-                if (dir.includes(path.join('public', 'docs'))) throw e;
+                if (!size) {
+                    await fs.unlink(tmpPath);
+                    return res.status(400).json({ error: 'Fichier vide' });
+                }
+                await fs.rename(tmpPath, finalPath);
+                addLog({ type: 'ADMIN_ACTION', user: req.user.username, action: `UPLOADED_FILE:${name}`, ip: req.ip });
+                res.json({ success: true, name, size, url: `/docs/${name}` });
+            } catch (error) {
+                try { await fs.unlink(tmpPath); } catch {}
+                if (!res.headersSent) res.status(500).json({ error: error.message });
             }
-        }
-
-        addLog({ type: 'ADMIN_ACTION', user: req.user.username, action: `UPLOADED_FILE:${name}`, ip: req.ip });
-        res.json({ success: true, name, size: buf.length, url: `/docs/${name}` });
+        });
+        req.pipe(out);
     } catch (error) {
-        res.status(500).json({ error: error.message });
+        if (!res.headersSent) res.status(500).json({ error: error.message });
     }
 });
 

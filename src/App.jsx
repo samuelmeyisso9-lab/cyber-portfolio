@@ -623,8 +623,11 @@ function FileManager({ onClose, token, onPick }) {
   const [files, setFiles] = useState([])
   const [loading, setLoading] = useState(true)
   const [uploading, setUploading] = useState(false)
+  const [progress, setProgress] = useState(0)
+  const [loadedBytes, setLoadedBytes] = useState(0)
   const [error, setError] = useState('')
   const inputRef = useRef(null)
+  const xhrRef = useRef(null)
 
   const load = async () => {
     try {
@@ -648,30 +651,66 @@ function FileManager({ onClose, token, onPick }) {
     load()
   }
 
-  const upload = async (e) => {
+  const fmt = (n) => n > 1024*1024 ? (n/1024/1024).toFixed(1)+' Mo' : Math.round(n/1024)+' Ko'
+  const norm = (s) => String(s || '').replace(/[^a-zA-Z0-9._-]/g, '_')
+
+  const cancelUpload = () => { xhrRef.current?.abort() }
+
+  const upload = (e) => {
     const file = e.target.files?.[0]
     if (!file) return
+    if (inputRef.current) inputRef.current.value = ''
     setError('')
-    setUploading(true)
-    try {
-      const r = await fetch(`${API_URL}/api/upload?name=${encodeURIComponent(file.name)}`, {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${token}`, 'Content-Type': file.type || 'application/octet-stream' },
-        body: file
-      })
-      const d = await r.json()
-      if (!r.ok) throw new Error(d.error || 'Upload échoué')
-      await load()
-      if (onPick) onPick(d.name || file.name)
-    } catch (err) {
-      setError(err.message || 'Upload échoué')
-    } finally {
-      setUploading(false)
-      if (inputRef.current) inputRef.current.value = ''
-    }
-  }
 
-  const fmt = (n) => n > 1024*1024 ? (n/1024/1024).toFixed(1)+' Mo' : Math.round(n/1024)+' Ko'
+    // Fichier déjà présent sur le serveur : on le réutilise sans rien ré-uploader
+    const safe = norm(file.name)
+    const existing = files.find(f => f.name === safe && f.size === file.size)
+    if (existing) {
+      if (onPick) onPick(existing.name)
+      onClose()
+      return
+    }
+
+    setUploading(true)
+    setProgress(0)
+    setLoadedBytes(0)
+
+    const xhr = new XMLHttpRequest()
+    xhrRef.current = xhr
+    xhr.open('POST', `${API_URL}/api/upload?name=${encodeURIComponent(file.name)}`)
+    xhr.setRequestHeader('Authorization', `Bearer ${token}`)
+    xhr.setRequestHeader('Content-Type', file.type || 'application/octet-stream')
+    xhr.upload.onprogress = (ev) => {
+      if (ev.lengthComputable) {
+        setLoadedBytes(ev.loaded)
+        setProgress(Math.round(ev.loaded / ev.total * 100))
+      }
+    }
+    xhr.onload = async () => {
+      let d = {}
+      try { d = JSON.parse(xhr.responseText) } catch { d = {} }
+      if (xhr.status >= 200 && xhr.status < 300) {
+        await load()
+        if (onPick) onPick(d.name || safe)
+        onClose()
+      } else {
+        setError(d.error || 'Upload échoué')
+      }
+      setUploading(false)
+      xhrRef.current = null
+    }
+    xhr.onerror = () => {
+      setError('Erreur réseau pendant l’upload')
+      setUploading(false)
+      xhrRef.current = null
+    }
+    xhr.onabort = () => {
+      setError('Upload annulé')
+      setUploading(false)
+      xhrRef.current = null
+    }
+    xhr.send(file)
+  }
 
   return (
     <div style={{ position: 'fixed', inset: 0, background: '#000000ee', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10000 }}>
@@ -683,11 +722,23 @@ function FileManager({ onClose, token, onPick }) {
 
         <div style={{ display: 'flex', gap: '10px', alignItems: 'center', marginBottom: '14px', flexWrap: 'wrap' }}>
           <input ref={inputRef} id="fm-file" type="file" accept="video/*,.pdf,.png,.jpg,.jpeg,.webp,.doc,.docx" onChange={upload} style={{ display: 'none' }} />
-          <label htmlFor="fm-file" style={{ padding: '10px 14px', background: uploading ? '#0a2a0a' : '#00ff88', color: uploading ? '#00ff88' : '#000', borderRadius: '8px', cursor: uploading ? 'wait' : 'pointer', fontWeight: 'bold', fontSize: '0.85rem' }}>
-            {uploading ? '⏳ Upload en cours...' : '＋ Ajouter un fichier'}
+          <label htmlFor="fm-file" style={{ padding: '10px 14px', background: uploading ? '#0a2a0a' : '#00ff88', color: uploading ? '#00ff88' : '#000', borderRadius: '8px', cursor: uploading ? 'wait' : 'pointer', fontWeight: 'bold', fontSize: '0.85rem', pointerEvents: uploading ? 'none' : 'auto' }}>
+            {uploading ? '⏳ Envoi en cours...' : '＋ Ajouter un fichier'}
           </label>
+          {uploading && <button type="button" onClick={cancelUpload} style={{ padding: '8px 12px', background: 'transparent', border: '1px solid #ff6666', borderRadius: '8px', color: '#ff6666', cursor: 'pointer', fontSize: '0.78rem' }}>Annuler</button>}
           <span style={{ color: '#666', fontSize: '0.75rem' }}>Vidéo, PDF, image… (max 200 Mo)</span>
         </div>
+        {uploading && (
+          <div style={{ marginBottom: '12px' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', color: '#00ff88', fontSize: '0.75rem', marginBottom: '5px' }}>
+              <span>Transfert en streaming…</span>
+              <span>{fmt(loadedBytes)} · {progress}%</span>
+            </div>
+            <div style={{ height: '6px', background: '#1a2a1a', borderRadius: '4px', overflow: 'hidden' }}>
+              <div style={{ height: '100%', width: `${progress}%`, background: '#00ff88', transition: 'width 0.15s' }} />
+            </div>
+          </div>
+        )}
         {error && <div style={{ color: '#ff6666', fontSize: '0.8rem', marginBottom: '10px' }}>⚠ {error}</div>}
 
         <div style={{ maxHeight: '320px', overflowY: 'auto', marginBottom: '14px', border: '1px solid #1a1a1a', borderRadius: '8px' }}>
@@ -707,7 +758,7 @@ function FileManager({ onClose, token, onPick }) {
           {!loading && files.length === 0 && <div style={{ color: '#444', textAlign: 'center', padding: '18px' }}>Aucun fichier. Clique sur “＋ Ajouter un fichier”.</div>}
         </div>
         <div style={{ color: '#777', fontSize: '0.74rem', lineHeight: 1.6 }}>
-          Les fichiers sont enregistrés dans <code style={{ color: '#00ff88' }}>public/docs/</code> et disponibles immédiatement sur <code style={{ color: '#00ff88' }}>/docs/nom-du-fichier</code>.
+          Les fichiers sont envoyés en streaming (une seule écriture disque) et disponibles immédiatement sur <code style={{ color: '#00ff88' }}>/docs/nom-du-fichier</code>.
         </div>
       </div>
     </div>
